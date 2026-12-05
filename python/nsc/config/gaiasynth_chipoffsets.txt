@@ -1,0 +1,15 @@
+# Per-season CCD zero-point offsets for Mosaic3 (k4m) and 90Prime (ksb), relative to the exposure zero point.
+# OFFSET = median over exposures of [median(magpsf+2.5log10(exptime) - XP model) on the chip - same over the exposure],
+# normalized to zero mean over the 4 CCDs. Calibrated chip zero point = exposure ZPTERM - OFFSET.
+# Seasons run Oct 1 - Sep 30 (labeled by the spring year). Measured from the Gaia XP standardization sample (2026-12-04).
+# INSTRUMENT BAND SEASON MJDSTART MJDEND NEXP CCD1 CCD2 CCD3 CCD4 ERR1 ERR2 ERR3 ERR4
+  k4m  z  2016  57296  57662   109  +0.0025  -0.0076  +0.0017  +0.0034  0.0017  0.0018  0.0014  0.0021
+  k4m  z  2017  57662  58027   126  +0.0151  -0.0055  +0.0104  -0.0201  0.0011  0.0019  0.0013  0.0029
+  ksb  g  2016  57296  57662    68  -0.0040  +0.0026  -0.0093  +0.0107  0.0014  0.0021  0.0021  0.0016
+  ksb  g  2017  57662  58027    76  -0.0134  +0.0252  -0.0280  +0.0161  0.0018  0.0012  0.0019  0.0014
+  ksb  g  2018  58027  58392    70  -0.0181  +0.0187  -0.0213  +0.0207  0.0022  0.0016  0.0021  0.0019
+  ksb  g  2019  58392  58757    32  -0.0027  +0.0117  -0.0134  +0.0044  0.0055  0.0051  0.0059  0.0052
+  ksb  r  2016  57296  57662    72  -0.0053  +0.0001  -0.0054  +0.0106  0.0018  0.0020  0.0018  0.0015
+  ksb  r  2017  57662  58027    74  -0.0136  +0.0329  -0.0384  +0.0192  0.0032  0.0020  0.0024  0.0020
+  ksb  r  2018  58027  58392    64  -0.0414  +0.0182  -0.0199  +0.0430  0.0025  0.0022  0.0024  0.0020
+  ksb  r  2019  58392  58757    31  -0.0171  +0.0063  -0.0040  +0.0149  0.0070  0.0058  0.0059  0.0060

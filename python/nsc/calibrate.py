@@ -36,6 +36,21 @@ for i in range(len(temp)):
           'magrange':eval(temp['MAGRANGE'][i]), 'magoffset':float(temp['MAGOFFSET'][i])}
     GSYNCALTAB[instfilt] = tt
 
+# Load the per-season CCD zero-point offsets (Mosaic3/90Prime), relative to the exposure zero point
+CHIPOFFTAB = ascii.read(utils.datadir()+'../config/gaiasynth_chipoffsets.txt',format='no_header',
+                        names=['instrument','band','season','mjdstart','mjdend','nexp',
+                               'ccd1','ccd2','ccd3','ccd4','err1','err2','err3','err4'])
+
+def getchipoffsets(instrument,filt,mjd):
+    """ Return {ccdnum: offset} for this instrument/band/date, or {} if there is no entry.
+        The calibrated chip zero point is the exposure zero point minus the offset. """
+    ind, = np.where((CHIPOFFTAB['instrument']==instrument) & (CHIPOFFTAB['band']==filt) &
+                    (mjd >= CHIPOFFTAB['mjdstart']) & (mjd < CHIPOFFTAB['mjdend']))
+    if len(ind)==0:
+        return {}
+    row = CHIPOFFTAB[ind[0]]
+    return {c:float(row['ccd'+str(c)]) for c in range(1,5)}
+
 def concatenate(expdir,deletetruncated=False):
     """
     Combine multiple chip-level measurement files into a single multi-extension FITS file.
@@ -449,6 +464,10 @@ def getzpterm(meas1,ref1,mmags,expinfo,chinfo,kind='modelmag',logger=None):
         mag2 = meas2['magpsf'] + 2.5*np.log10(exptime)   # correct for the exposure time
         mstr = {'col':bprp[gd],'mag':mag2[gd],'model':refmag[gd],
                 'err':ref2[referrcol][gd],'ccdnum':meas2['ccdnum'][gd],'gmag':gmag[gd]}
+        # Remove the per-season CCD offsets (k4m/ksb) so the exposure zero point is on a common scale
+        chipoff = getchipoffsets(instfilt.split('-')[0],filt,expinfo['mjd'][0])
+        if len(chipoff)>0:
+            mstr['mag'] = mstr['mag'] - np.array([chipoff.get(int(c),0.0) for c in mstr['ccdnum']])
         # Measure the zero-point
         expinfo,chinfo = fitzpterm(mstr,expinfo,chinfo)
         expinfo['zptype'] = 2
@@ -461,7 +480,7 @@ def getzpterm(meas1,ref1,mmags,expinfo,chinfo,kind='modelmag',logger=None):
         else:
             refmagcol = 'ps_'+filt.lower()+'mag'
         if refmagcol in ref2.colnames:
-            calibmag = mag2[gd] + expinfo['zpterm'][0]
+            calibmag = mstr['mag'] + expinfo['zpterm'][0]
             refmag = ref2[refmagcol][gd]
             gdref, = np.where((refmag > 0) & (refmag < 50) & np.isfinite(refmag))
             if len(gdref) > 0:
@@ -1700,6 +1719,9 @@ def calibrate(expdir,inpref=None,eqnfile=None,redo=False,selfcal=False,
     
     # Apply the zero-point to the full catalogs 
     # USE CHIP-LEVEL ZERO-POINTS WHEN POSSIBLE!!! 
+    chipoff = getchipoffsets(instrument,filt,expinfo['mjd'][0])
+    if len(chipoff)>0:
+        logger.info('Applying per-season CCD offsets: '+' '.join('{:d}:{:+.4f}'.format(k,v) for k,v in chipoff.items()))
     # Create an output catalog for each chip 
     nsrc = np.cumsum(chinfo['nsources'])
     lo = np.append(0,nsrc[0:nchips])
@@ -1718,7 +1740,8 @@ def calibrate(expdir,inpref=None,eqnfile=None,redo=False,selfcal=False,
             #  chinfo[i].zptype = 2 
             #endelse 
             # Always use exposure-level zero-points,  they are good enough 
-            chinfo['zpterm'][i] = expinfo['zpterm']
+            #  except for the per-season CCD offsets of Mosaic3/90Prime
+            chinfo['zpterm'][i] = expinfo['zpterm'] - chipoff.get(int(chinfo['ccdnum'][i]),0.0)
             chinfo['zptermerr'][i] = expinfo['zptermerr']
             #chinfo['zptype'][i] = 2 
                      
@@ -1859,7 +1882,7 @@ def calibrate(expdir,inpref=None,eqnfile=None,redo=False,selfcal=False,
         # Convert to final format 
         if nmeas1 > 0:
             mdt = [('measid',(str,100)),('objectid',(str,100)),('exposure',(str,50)),
-                   ('ccdnum',np.int8),('filter',(str,50)),('mjd',float),('x',np.float32),('y',np.float32),
+                   ('ccdnum',np.int16),('filter',(str,50)),('mjd',float),('x',np.float32),('y',np.float32),
                    ('ra',float),('raerr',np.float32),('dec',float),('decerr',np.float32),('mag_auto',np.float32),
                    ('magerr_auto',np.float32),('mag_aper1',np.float32),('magerr_aper1',np.float32),('mag_aper2',np.float32),
                    ('magerr_aper2',np.float32),('mag_aper4',np.float32),('magerr_aper4',np.float32),
@@ -1938,10 +1961,10 @@ def calibrate(expdir,inpref=None,eqnfile=None,redo=False,selfcal=False,
 
             # Append to the output HDUList
             hdu1 = fits.table_to_hdu(final)
-            hdu1.header['EXTNAME'] = ccdnum
+            hdu1.header['EXTNAME'] = str(chinfo['ccdnum'][i])
             hdu.append(hdu1)
             mhdu1 = fits.table_to_hdu(chinfo[i:i+1])
-            mhdu1.header['EXTNAME'] = ccdnum
+            mhdu1.header['EXTNAME'] = str(chinfo['ccdnum'][i])
             mhdu.append(mhdu1)                    # add metadata for this chip
 
     # Write to file 
