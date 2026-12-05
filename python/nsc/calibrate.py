@@ -422,6 +422,8 @@ def getzpterm(meas1,ref1,mmags,expinfo,chinfo,kind='modelmag',logger=None):
 
         if len(gdmeas)==0:
             logger.error('No good reference sources')
+        if len(gdmeas)<3:
+            logger.info('Only %d usable Gaia XP reference stars (bright stars saturated?).  Zero point flagged as bad.' % len(gdmeas))
 
         ref2 = ref1[gdmeas]
         meas2 = meas1[gdmeas]
@@ -505,6 +507,26 @@ def fitzpterm(mstr,expinfo,chinfo):
     # Fit the global and ccd zero-points 
      
     n = len(mstr['col']) 
+    # Too few usable reference stars (e.g. the Gaia XP stars are all saturated):
+    # flag the zero point as bad (same convention as selfcalzpterm) so QA rejects the exposure
+    if n >= 3:
+        diff = mstr['model'] - mstr['mag']
+        med = np.median(diff) 
+        sig = dln.mad(diff) 
+        ngd = np.sum(np.abs(diff-med) < 3*sig)
+    if n < 3 or ngd < 3:
+        expinfo['zpterm'] = 999999. 
+        expinfo['zptermerr'] = 999999. 
+        expinfo['zptermsig'] = 999999. 
+        expinfo['zpspatialvar_rms'] = 999999. 
+        expinfo['zpspatialvar_range'] = 999999. 
+        expinfo['zpspatialvar_nccd'] = 0 
+        expinfo['nrefmatch'] = n 
+        expinfo['ngoodrefmatch'] = 0 
+        chinfo['zpterm'] = 999999. 
+        chinfo['zptermerr'] = 999999. 
+        chinfo['nrefmatch'] = 0 
+        return expinfo,chinfo
     diff = mstr['model'] - mstr['mag']
     err = mstr['err']
     # Make a sigma cut 
@@ -1220,7 +1242,7 @@ def calibrate(expdir,inpref=None,eqnfile=None,redo=False,selfcal=False,
         try:
             wcs1 = WCS(hd1)
         except:
-            logger.info('Problem with WCS in header '+catfiles[i])    
+            logger.info('Problem with WCS in header for CCDNUM '+str(ccdnum))
             continue
         vcoo = wcs1.pixel_to_world([0,nx-1,nx-1,0],[0,0,ny-1,ny-1])
         vra = vcoo.ra.deg
@@ -1279,9 +1301,8 @@ def calibrate(expdir,inpref=None,eqnfile=None,redo=False,selfcal=False,
         return 
     # Central coordinates of the entire field 
     cendec = np.mean(dln.minmax(chinfo['cendec'][gdchip]))
-    decrange = dln.valrange(chinfo['vdec'][gdchip])
+    decrange = np.ptp(np.asarray(chinfo['vdec'][gdchip]))
     cenra = np.mean(dln.minmax(chinfo['cenra'][gdchip]))
-    rarange = dln.valrange(chinfo['vra'][gdchip])*np.cos(np.deg2rad(cendec))
 
     # Wrapping around RA=0 
     if dln.valrange(dln.minmax(chinfo[gdchip]['cenra'])) > 100: 
@@ -1295,18 +1316,13 @@ def calibrate(expdir,inpref=None,eqnfile=None,redo=False,selfcal=False,
         cenra = np.mean(dln.minmax(ra)) 
         if cenra < 0: 
             cenra += 360 
-        # use chip VRA to get RA range 
-        vra = chinfo['vra'][gdchip]
-        bdra = np.where(vra > 180) 
-        if len(bdra) > 0: 
-            vra[bdra] -= 360 
-        bdra2 = np.where(vra < -180) 
-        if len(bdra2) > 0: 
-            vra[bdra2] += 360 
-        rarange = dln.valrange(vra)*np.cos(np.deg2rad(cendec))
         rawrap = True
     else:
         rawrap = False 
+    # RA extent from the chip corners, measured relative to the field center
+    # (valrange() returns 0 for a single chip, and corners can straddle RA=0 even when chip centers don't)
+    dvra = (np.asarray(chinfo['vra'][gdchip]) - cenra + 180) % 360 - 180
+    rarange = np.ptp(dvra)*np.cos(np.deg2rad(cendec))
 
     logger.info('CENRA  = %.5f' % cenra)
     logger.info('CENDEC = %.5f' % cendec)
@@ -1366,6 +1382,10 @@ def calibrate(expdir,inpref=None,eqnfile=None,redo=False,selfcal=False,
     if filterlong == 'bokr': 
         filt = 'r' 
     expnum = head.get('expnum')
+    if expnum is None and instrument == 'k4m' and head.get('DTACQNAM') is not None:
+        # DTACQNAM= '/data1/batch/mosaic3/20160124/mos3.64111.fits.fz', sequence number = EXPNUM
+        expnum = os.path.basename(head.get('DTACQNAM')).split('.')[1]
+        logger.info('No EXPNUM in header, using DTACQNAM sequence number '+str(expnum))
     if instrument == 'ksb':  # Bok doesn't have expnum 
         #DTACQNAM= '/data1/batch/bok/20160102/d7390.0049.fits.fz' 
         dtacqnam = head.get('DTACQNAM')
@@ -1588,7 +1608,7 @@ def calibrate(expdir,inpref=None,eqnfile=None,redo=False,selfcal=False,
         initpars[0] = np.median([londiff]) 
         racoef,racov = curve_fit(utils.func_poly2d_wrap,[lon1[gdlon],lat1[gdlon]],
                                  londiff[gdlon],sigma=err[gdlon],p0=initpars)
-        yfitall = utils.func_poly2d(lon1,lat1,*racoef)
+        yfitall = utils.func_poly2d(lon1,lat1,*racoef) + np.zeros(len(lon1))  # scalar for a constant fit
         rarms1 = dln.mad((londiff[gdlon]-yfitall[gdlon])*3600.) 
         rastderr = rarms1/np.sqrt(len(gdlon))
         # Use bright stars to get a better RMS estimate 
@@ -1625,7 +1645,7 @@ def calibrate(expdir,inpref=None,eqnfile=None,redo=False,selfcal=False,
         initpars[0] = np.median(latdiff) 
         deccoef,deccov = curve_fit(utils.func_poly2d_wrap,[lon1[gdlat],lat1[gdlat]],
                                    latdiff[gdlat],sigma=err[gdlat],p0=initpars)
-        yfitall = utils.func_poly2d(lon1,lat1,*deccoef)
+        yfitall = utils.func_poly2d(lon1,lat1,*deccoef) + np.zeros(len(lon1))
         decrms1 = dln.mad((latdiff[gdlat]-yfitall[gdlat])*3600.) 
         decstderr = decrms1/np.sqrt(len(gdlat))
         # Use bright stars to get a better RMS estimate 
