@@ -1696,7 +1696,10 @@ def breakup_idtab(dbfile):
     #expcat = fits.getdata('/net/dl2/dnidever/nsc/instcal/v3/lists/nsc_v3_exposure_table.fits.gz',1)
     #expcat = fits.getdata('/home/group/davidnidever/nsc/instcal/v4/lists/nsc_instcal_combine_exposures.fits',1)
     #expcat = fits.getdata('/mnt/davidnidever/nsc/instcal/v4/lists/nsc_instcal_combine_exposures.fits',1)
-    expcat = fits.getdata(outdir+'nsc/instcal/v4/lists/nsc_instcal_combine_exposures.fits',1)
+    expcat = fits.getdata(basedir+'nsc/instcal/v4/lists/nsc_instcal_combine_exposures.fits',1)
+    # Look up exposures by base name
+    expbase = np.char.strip(np.asarray(expcat['base']).astype(str))
+    expdict = dict(zip(expbase,np.arange(len(expbase))))
 
     # Make sure it's a list
     if type(dbfile) is str: dbfile=[dbfile]
@@ -1722,9 +1725,6 @@ def breakup_idtab(dbfile):
             objectid = np.array(objectid)
             exposure = np.array(exposure)
             eindex = dln.create_index(exposure)
-            # Match exposures to exposure catalog
-            #ind1,ind2 = dln.match(expcat['EXPOSURE'],eindex['value'])
-            ind1,ind2 = dln.match(expcat['base'],eindex['value'])
             # Loop over exposures and write output files
             nexp = len(eindex['value'])
             print('  '+str(nexp)+' exposures')
@@ -1741,8 +1741,13 @@ def breakup_idtab(dbfile):
                 cat['objectid'] = objectid[ind]
                 #instcode = expcat['INSTRUMENT'][ind1[k]]
                 #dateobs = expcat['DATEOBS'][ind1[k]]
-                instcode = expcat['instrument'][ind1[k]]
-                dateobs = expcat['dateobs'][ind1[k]]
+                # dln.match() returns pairs sorted by the first array, so it can't be indexed by k
+                expind = expdict.get(str(eindex['value'][k]).strip())
+                if expind is None:
+                    print('  '+str(eindex['value'][k])+' not in exposure table. Skipping')
+                    continue
+                instcode = str(expcat['instrument'][expind]).strip()
+                dateobs = str(expcat['dateobs'][expind]).strip()
                 night = dateobs[0:4]+dateobs[5:7]+dateobs[8:10]
                 if os.path.exists(outdir+instcode+'/'+night+'/'+eindex['value'][k]) is False:
                     # Sometimes this crashes because another process is making the directory at the same time
